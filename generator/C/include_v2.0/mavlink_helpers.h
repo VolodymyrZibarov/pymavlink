@@ -391,13 +391,12 @@ MAVLINK_HELPER void _mav_finalize_message_chan_send(mavlink_channel_t chan, uint
  * this is more stack efficient than re-marshalling the message
  * If the message is signed then the original signature is also sent
  */
-MAVLINK_HELPER void _mavlink_resend_uart(mavlink_channel_t chan, const mavlink_message_t *msg)
+MAVLINK_HELPER void _mavlink_resend_uart(mavlink_channel_t chan, const mavlink_message_t *msg, uint8_t seq)
 {
 	uint8_t ck[2];
 
 	ck[0] = (uint8_t)(msg->checksum & 0xFF);
 	ck[1] = (uint8_t)(msg->checksum >> 8);
-	// XXX use the right sequence here
 
         uint8_t header_len;
         uint8_t signature_len;
@@ -410,10 +409,20 @@ MAVLINK_HELPER void _mavlink_resend_uart(mavlink_channel_t chan, const mavlink_m
             uint8_t buf[MAVLINK_CORE_HEADER_MAVLINK1_LEN + 1];
             buf[0] = msg->magic;
             buf[1] = msg->len;
-            buf[2] = msg->seq;
+            buf[2] = seq;
             buf[3] = msg->sysid;
             buf[4] = msg->compid;
             buf[5] = msg->msgid & 0xFF;
+            if (msg->seq != seq) {
+                uint16_t checksum;
+                const mavlink_msg_entry_t *msg_entry = mavlink_get_msg_entry(msg->msgid);
+                const uint8_t crc_extra = msg_entry?msg_entry->crc_extra:0;
+                checksum = crc_calculate(&buf[1], header_len-1);
+                crc_accumulate_buffer(&checksum, _MAV_PAYLOAD(msg), msg->len);
+                crc_accumulate(crc_extra, &checksum);
+                ck[0] = (uint8_t)(checksum & 0xFF);
+                ck[1] = (uint8_t)(checksum >> 8);
+            }
             _mavlink_send_uart(chan, (const char*)buf, header_len);
         } else {
             header_len = MAVLINK_CORE_HEADER_LEN + 1;
@@ -424,12 +433,22 @@ MAVLINK_HELPER void _mavlink_resend_uart(mavlink_channel_t chan, const mavlink_m
             buf[1] = msg->len;
             buf[2] = msg->incompat_flags;
             buf[3] = msg->compat_flags;
-            buf[4] = msg->seq;
+            buf[4] = seq;
             buf[5] = msg->sysid;
             buf[6] = msg->compid;
             buf[7] = msg->msgid & 0xFF;
             buf[8] = (msg->msgid >> 8) & 0xFF;
             buf[9] = (msg->msgid >> 16) & 0xFF;
+            if (msg->seq != seq) {
+                uint16_t checksum;
+                const mavlink_msg_entry_t *msg_entry = mavlink_get_msg_entry(msg->msgid);
+                const uint8_t crc_extra = msg_entry?msg_entry->crc_extra:0;
+                checksum = crc_calculate(&buf[1], header_len-1);
+                crc_accumulate_buffer(&checksum, _MAV_PAYLOAD(msg), msg->len);
+                crc_accumulate(crc_extra, &checksum);
+                ck[0] = (uint8_t)(checksum & 0xFF);
+                ck[1] = (uint8_t)(checksum >> 8);
+            }
             _mavlink_send_uart(chan, (const char *)buf, header_len);
         }
 	_mavlink_send_uart(chan, _MAV_PAYLOAD(msg), msg->len);
